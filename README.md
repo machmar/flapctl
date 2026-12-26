@@ -71,7 +71,7 @@ The address is `0x28` (7-bit). Write the register address, then the data. 16-bit
 
 | Reg | Name | Access | Meaning |
 |---|---|---|---|
-| `0x00` | status | read | bit0 calibrated, bit1 calibration failed, bit2 at target, bit3 current limiting, bit4 holding, bit5 calibrating |
+| `0x00` | status | read | bit0 calibrated, bit1 calibration failed, bit2 at target, bit3 current limiting, bit4 holding, bit5 calibrating, bit6 sensor fault |
 | `0x01` | cmd | write | `1` = recalibrate |
 | `0x02` | target | read/write | ‰ **closed**: 0 = open, 1000 = closed |
 | `0x04` | position | read | ‰ closed |
@@ -88,10 +88,15 @@ The PWM cap can only be changed through the Atmel-ICE (`m` in flap.py), not over
 
 ## How it behaves
 
-- **At power-up** it calibrates in about 1.5 s: it runs into both end stops, records them, then goes to `START_POS`. If the flap doesn't move, it sets "calibration failed" and leaves the motor off.
+- **At power-up** it calibrates in about 1.5 s: it runs into both end stops, records them, then goes to `START_POS` (closed). If the flap doesn't move, it sets "calibration failed", turns the motor off, and tries again every 3 s.
 - **Moving:** a 1 kHz PID loop. A full move takes about 0.1–0.3 s, with about 2 % overshoot. It always stops 1 % short of either end stop, so it never pushes against one.
 - **Holding:** once it's on target and still, a slow integrator gives the spring only as much duty as it needs, or none where friction holds the flap. Hold current is typically 0–100 mA.
-- **Safety:** current limit (`ilim`), PWM cap, and a 128 ms watchdog. If the firmware hangs, the chip resets and recalibrates.
+- **Interrupt driven:** the control loop runs in a 1 kHz timer interrupt, the ADC and I2C in their own interrupts, and the main loop only sleeps. The ADC has priority, so it never loses samples while the control step runs.
+- **Watchdog:** 128 ms, locked so runaway code can't turn it off. Only a finished control step resets it. If the control loop stops for any reason, the chip resets, recalibrates and closes.
+- **Fails closed:**
+  - any reset (watchdog, brown-out, power) ends in a recalibration and then closed
+  - a sensor fault (reading outside 40–980 for 20 ms, for example the position wire coming off) drives the flap closed open-loop at 25 % until the sensor reads normally again for 100 ms
+- **Limits:** current limit (`ilim`) and the PWM cap.
 
 ## Settings
 
