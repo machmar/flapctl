@@ -1,0 +1,19 @@
+# build output (build.sh and Microchip Studio)
+*.elf
+*.hex
+*.lss
+*.map
+*.eep
+*.srec
+Debug/
+Release/
+.vs/
+*.atsuo
+flapctl.componentinfo.xml
+# python
+__pycache__/
+# KiCad local state and backups
+*.kicad_prl
+*-backups/
+fp-info-cache
+*.bak
