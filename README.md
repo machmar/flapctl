@@ -35,7 +35,7 @@ Schematic: `hw/flapctl.kicad_sch`, PDF in `hw/flapctl-schematic.pdf`.
 
 | Addr | Name | R/W | Unit / meaning |
 |---|---|---|---|
-| 0x00 | status | R | bit0 calibrated, bit1 calibration failed, bit2 at target (±2 ‰), bit3 current limiting, bit5 calibrating |
+| 0x00 | status | R | bit0 calibrated, bit1 calibration failed, bit2 at target (±2 ‰), bit3 current limiting, bit4 holding, bit5 calibrating |
 | 0x01 | cmd | W | `1` = recalibrate |
 | 0x02 | target | RW | ‰ closed. `0` = open, motor off (the spring holds it). `1000` = closed, held 1 % short of the end stop. |
 | 0x04 | position | R | ‰ closed, signed |
@@ -45,11 +45,14 @@ Schematic: `hw/flapctl.kicad_sch`, PDF in `hw/flapctl-schematic.pdf`.
 | 0x0C | raw_open | R | ADC counts at open, from calibration |
 | 0x0E | raw_closed | R | ADC counts at closed, from calibration |
 | 0x10 | kp | RW | default 160 |
-| 0x12 | ki | RW | default 64 |
+| 0x12 | ki | RW | default 16 |
 | 0x14 | kd | RW | default 800 |
 | 0x16 | ilim | RW | mA, default 2500 |
+| 0x21 | dmax | debugger | max PWM duty 0–1000, default 500 (50 %). Not I2C-writable. |
 
 Example: `i2cset 0x28 0x02 500 w` sets the target to half closed.
+
+From the PC over the Atmel-ICE: `py -3 flap.py [max_pwm_%]`, then type a target in % open, `m <max %>`, `c` to recalibrate, `q` to quit.
 
 ## Behaviour
 
@@ -62,7 +65,7 @@ Motor polarity therefore doesn't matter. If neither direction moves the flap, it
 
 **In normal running:**
 - **Control loop:** a 1 kHz PID on position. Derivative is taken on the measured velocity. The integral only accumulates within 10 % of the target, which stops windup during large moves.
-- **Holding:** the integrator settles at just enough current to balance the spring.
+- **Holding:** within 0.3 % and still, P and D switch off and a slow, leaking integrator holds it: the duty sinks to what the spring needs, or to 0 (motor shorted) where friction holds. It reacts only to drift beyond 0.4 %, and leaves hold after 1 % error for 20 ms (single sensor spikes are ignored). Typical hold current 0–100 mA.
 - **Target 0:** drives toward open, then coasts once below 3 %. Fully open uses zero power.
 - **Current limit:** the duty ceiling is pulled down while the current is over `ilim`.
 - **Watchdog:** 128 ms. If the firmware stops, the chip resets and the bridge comes up coasting, so the flap springs open.

@@ -24,11 +24,14 @@
 #define SAMPLES      10           /* ps/cs are kept as 10x the averaged ADC counts */
 #define STOP_MARGIN  10           /* permille kept off both end stops: never push a stall */
 #define CAL_DUTY     400
+#define CAL_MS       700          /* per end: 400 ms sometimes stopped short of the open stop */
 #define SLEW         25           /* max duty rise per 1 ms tick: caps motor inrush (supply sag) */
 #define CAL_MIN_SPAN 100          /* ADC counts the flap must move to pass cal */
 #define RAW_CLOSED_NOM 127        /* measured on the bench: closed ~127, open ~879 counts */
 #define HOLD_IN      30           /* 0.1 permille: settle inside 0.3 % ...            */
 #define HOLD_OUT     100          /* ... and stay in zero-current hold until off by 1 % */
+#define HOLD_DB      40           /* 0.1 permille of drift the hold ignores */
+#define HOLD_GAIN    1            /* hold integrator gain on drift, duty x160 per 0.1 permille per ms */
 #define VEL_STILL    16           /* velf units (0.1 permille/ms x16): "not moving"    */
 
 #define PWM_bm   PIN1_bm   /* all on PORTB */
@@ -36,7 +39,7 @@
 #define BRAKE_bm PIN3_bm
 
 enum { ST_CAL_OK = 1, ST_CAL_FAIL = 2, ST_AT_TARGET = 4, ST_ILIM = 8,
-       ST_CALIBRATING = 32 };
+       ST_HOLD = 16, ST_CALIBRATING = 32 };
 
 typedef struct {            /* I2C register file, little-endian */
     uint8_t  status;        /* 0x00 R  */
@@ -58,10 +61,11 @@ typedef struct {            /* I2C register file, little-endian */
     uint8_t  boots;         /* 0x1D R  resets since power-on */
     uint16_t ticks;         /* 0x1E R  control ticks (should count 1000/s) */
     uint8_t  adcn;          /* 0x20 R  ADC conversions in the last tick (should be ~20) */
+    uint16_t dmax;          /* 0x21    max PWM duty 0..1000 (debugger only: pmask covers bytes < 32) */
 } regs_t;
 
 static uint8_t boots __attribute__((section(".noinit")));   /* survives resets, not power-on */
-volatile regs_t R = { .kp = 160, .ki = 64, .kd = 800, .ilim = 2500 };
+volatile regs_t R = { .kp = 160, .ki = 16, .kd = 800, .ilim = 2500, .dmax = 500 };
 
 /* ---------------- I2C client ---------------- */
 static uint8_t shadow[sizeof(regs_t)], pend[sizeof(regs_t)];
@@ -87,7 +91,7 @@ ISR(TWI0_TWIS_vect)
             }
             TWI0.SCTRLB = TWI_ACKACT_ACK_gc | TWI_SCMD_RESPONSE_gc;
         } else {                                   /* stop: apply writes together */
-            for (uint8_t i = 0; i < sizeof R; i++)
+            for (uint8_t i = 0; i < 0x18; i++)          /* writable() bytes all < 0x18: keeps 1UL << i in range */
                 if (pmask & (1UL << i)) ((uint8_t *)&R)[i] = pend[i];
             pmask = 0;
             TWI0.SCTRLB = TWI_SCMD_COMPTRANS_gc;
@@ -142,6 +146,7 @@ ISR(TCB0_INT_vect)              /* 1 kHz control tick, independent of the PWM ti
 /* ---------------- motor ---------------- */
 static int8_t pol = 1;          /* which DIR level closes the flap, found by calibration */
 static int16_t dlim = 1000;     /* duty ceiling from the current limiter */
+static int16_t dmax = 500;      /* user duty ceiling, from R.dmax */
 static int16_t duty;            /* last applied duty, published as R.duty */
 
 static void coast(void)         /* BRAKE high + PWM low = all outputs off, spring is free */
@@ -156,8 +161,9 @@ static void drive(int16_t u)    /* + = closing. 0 = motor shorted (damped hold) 
 #ifdef NO_MOTOR                 /* bench build: bridge stays off */
     (void)u; coast(); return;
 #endif
-    if (u > dlim) u = dlim;
-    if (u < -dlim) u = -dlim;
+    int16_t lim = dlim < dmax ? dlim : dmax;
+    if (u > lim) u = lim;
+    if (u < -lim) u = -lim;
     if (u > -DUTY_MIN && u < DUTY_MIN) u = 0;
     int16_t base = ((u > 0) == (duty > 0)) ? abs(duty) : 0;   /* reversing restarts the ramp from 0 */
     if (abs(u) > base + SLEW) u = u > 0 ? base + SLEW : -(base + SLEW);
@@ -226,10 +232,12 @@ int main(void)
     sei();
 
     uint8_t mode = CAL_A, status = ST_CALIBRATING, holding = 0;
+    int16_t e_hold = 0;                         /* error when hold began */
+    uint8_t out_n = 0;                          /* ms the error has been past HOLD_OUT */
     uint16_t t = 0, raw_open = 0, raw_closed = 1023, ra = 0;
     int16_t prev = 0;
     int32_t velf = 0;                           /* 0.1 permille/ms, x16 */
-    int32_t integ = 0;
+    int32_t iacc = 0;                           /* integral term, in duty x160 */
     uint16_t ps = 0, cs = 0;                    /* 10x averaged ADC counts */
 
     for (;;) {
@@ -247,6 +255,7 @@ int main(void)
             if (cmd == 2) R.target = R.target_req;
             target = R.target;
             kp = R.kp; ki = R.ki; kd = R.kd; ilim = R.ilim;
+            dmax = R.dmax > 1000 ? 1000 : R.dmax;
         }
         if (cmd == 1) { mode = CAL_A; t = 0; status = ST_CALIBRATING; }
 
@@ -275,11 +284,11 @@ int main(void)
         case CAL_A:                             /* run into one end stop ... */
             pol = 1;
             drive(CAL_DUTY);
-            if (t >= 400) { ra = raw; mode = CAL_B; t = 0; }
+            if (t >= CAL_MS) { ra = raw; mode = CAL_B; t = 0; }
             break;
         case CAL_B: {                           /* ... then the other */
             drive(-CAL_DUTY);
-            if (t < 400) break;
+            if (t < CAL_MS) break;
             if (abs((int16_t)raw - (int16_t)ra) < CAL_MIN_SPAN) {
                 status = (status & ~ST_CAL_OK) | ST_CAL_FAIL;
             } else {                            /* closed = the end nearer the bench value */
@@ -294,7 +303,7 @@ int main(void)
         }
         case CAL_RELEASE:
             coast();
-            if (t >= 100) { mode = RUN; status &= ~ST_CALIBRATING; prev = pos; velf = 0; integ = 0; holding = 0; }
+            if (t >= 100) { mode = RUN; status &= ~ST_CALIBRATING; prev = pos; velf = 0; iacc = 0; holding = 0; }
             break;
         default: {
             if (!(status & ST_CAL_OK)) { coast(); break; }
@@ -304,23 +313,33 @@ int main(void)
             velf += ((((int32_t)pos - prev) << 4) - velf) / 4;
             prev = pos;
 
-            /* at target and still: short the motor (brake, zero supply current); integrator frozen */
-            if (holding) { if (abs(e) > HOLD_OUT) holding = 0; }
-            else if (abs(e) < HOLD_IN && labs(velf) < VEL_STILL) holding = 1;
+            /* at target and still: hold with the integrator's learned spring force, P and D off.
+               Shorting the motor (duty 0) let the spring drag it out of the band -> kick -> overshoot limit cycle. */
+            if (holding) { out_n = abs(e) > HOLD_OUT ? out_n + 1 : 0; if (out_n > 20) holding = 0; }   /* 20 ms: sensor spikes don't count */
+            else if (abs(e) < HOLD_IN && labs(velf) < VEL_STILL) { holding = 1; e_hold = e; out_n = 0; }
+
+            if (!holding) {
+                if (abs(e) < 1000) iacc += (int32_t)ki * e / 16;   /* integrate only within 10 % */
+            } else {                                    /* hold: I on drift since entry, with a leak, so    */
+                int16_t d = e - e_hold;                 /* the duty sinks to what the spring needs and */
+                d = d > HOLD_DB ? d - HOLD_DB : d < -HOLD_DB ? d + HOLD_DB : 0;   /* creep/noise below 0.4 % ignored */
+                if (!out_n) iacc += (int32_t)d * HOLD_GAIN;   /* frozen while leaving: no wind-up on a new target */
+                iacc -= iacc > 0 ? 4 + iacc / 1024      /* to 0 where friction holds (brake, ~0 current),   */
+                      : iacc < 0 ? -4 + iacc / 1024 : 0;     /* without the kick of dropping it at once */
+            }
+            if (iacc > 160000) iacc = 160000;
+            if (iacc < -160000) iacc = -160000;
 
             if (holding) {
-                drive(0);
+                drive(iacc / 160);
             } else {
-                if (abs(e) < 1000) integ += e;          /* integrate only within 10 % */
-                int32_t ilimit = ki ? 1000L * 2560 / ki : 0;
-                if (integ > ilimit) integ = ilimit;
-                if (integ < -ilimit) integ = -ilimit;
-                int32_t u = ((int32_t)kp * e + (int32_t)ki * integ / 16 - (int32_t)kd * velf / 16) / 160;
+                int32_t u = ((int32_t)kp * e + iacc - (int32_t)kd * velf / 16) / 160;
                 if (u > 1000) u = 1000;
                 if (u < -1000) u = -1000;
                 drive(u);
             }
             if (holding || abs(e) < 20) status |= ST_AT_TARGET; else status &= ~ST_AT_TARGET;
+            if (holding) status |= ST_HOLD; else status &= ~ST_HOLD;
         }
         }
 

@@ -5,10 +5,10 @@ from pymcuprog.avrdebugger import AvrDebugger
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 NM = r"C:\Program Files (x86)\Atmel\Studio\7.0\toolchain\avr8\avr8-gnu-toolchain\bin\avr-nm.exe"
-FMT = "<BBHhHhHHHHHHHHHBBHB"   # must match regs_t in flapctl.c
+FMT = "<BBHhHhHHHHHHHHHBBHBH"   # must match regs_t in flapctl.c
 FIELDS = ("status cmd target position current duty raw raw_open raw_closed "
-          "kp ki kd ilim cur_raw target_req rstfr boots ticks adcn").split()
-OFS = {"kp": 0x10, "ki": 0x12, "kd": 0x14, "ilim": 0x16}
+          "kp ki kd ilim cur_raw target_req rstfr boots ticks adcn dmax").split()
+OFS = {"kp": 0x10, "ki": 0x12, "kd": 0x14, "ilim": 0x16, "dmax": 0x21}
 
 
 class Flap:
