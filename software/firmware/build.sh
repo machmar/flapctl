@@ -1,7 +1,7 @@
 #!/bin/sh
 # Build flapctl.elf/.hex with Microchip Studio's avr-gcc. ./build.sh flash  also programs via Atmel-ICE.
 # EXTRA=-DNO_MOTOR ./build.sh flash  -> bench build that never enables the H-bridge.
-# SRC=pintest ./build.sh flash        -> bare pin-test firmware (pintest.c), drive it with pins.py.
+# SRC=pintest ./build.sh flash        -> bare pin-test firmware (pintest.c), drive it with ../pc/pins.py.
 set -e
 cd "$(dirname "$0")"
 STUDIO="/c/Program Files (x86)/Atmel/Studio/7.0"

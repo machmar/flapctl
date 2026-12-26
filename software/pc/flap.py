@@ -1,6 +1,6 @@
 """Flap position app for the flapctl firmware. Streams position and current, takes targets.
 
-  py -3 flap.py [max_pwm_percent]     default 50
+  py -3 flap.py [max_pwm_percent]     default: MAX_PWM in flapctl.c
 
 While it runs, type and press Enter:
   0..100   target, % open (0 = closed, 100 = open)
@@ -12,7 +12,8 @@ import sys, threading, time
 from flaplink import Flap, open_percent
 
 f = Flap(reset=False)                      # attach to the running firmware, no recalibration
-f.set("dmax", float(sys.argv[1]) * 10 if len(sys.argv) > 1 else 500)
+if len(sys.argv) > 1:
+    f.set("dmax", max(0, min(100, float(sys.argv[1]))) * 10)   # else keep the firmware's MAX_PWM
 lock, quit = threading.Lock(), threading.Event()
 
 

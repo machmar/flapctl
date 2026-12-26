@@ -1,6 +1,6 @@
 /*
  * pintest — bare hardware test for the flap board.
- * Bridge starts OFF (BRAKE high, PWM 0 %). Set the pins from the PC with pins.py,
+ * Bridge starts OFF (BRAKE high, PWM 0 %). Set the pins from the PC with ../pc/pins.py,
  * which writes PORTB.OUT and TCA0.CMP1 through the Atmel-ICE. This loop only reads the ADC.
  *   PB1 = PWM (LMD 5, TCA0 WO1, 20 kHz, CMP1 0..1000 = 0..100 %), PB2 = DIR (LMD 3), PB3 = BRAKE (LMD 4)
  *   PA3 = position (AIN3), PA5 = current sense (AIN5)

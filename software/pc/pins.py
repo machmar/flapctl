@@ -16,7 +16,7 @@ BIT = {"dir": 2, "brake": 3}
 HERE = os.path.dirname(os.path.abspath(__file__))
 NM = r"C:\Program Files (x86)\Atmel\Studio\7.0\toolchain\avr8\avr8-gnu-toolchain\bin\avr-nm.exe"
 sym = {l.split()[2]: int(l.split()[0], 16) & 0xFFFF
-       for l in subprocess.check_output([NM, os.path.join(HERE, "pintest.elf")], text=True).splitlines()
+       for l in subprocess.check_output([NM, os.path.join(HERE, "..", "firmware", "pintest.elf")], text=True).splitlines()
        if len(l.split()) == 3}
 
 t = hid_transport()

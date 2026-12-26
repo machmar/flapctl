@@ -13,7 +13,7 @@ OFS = {"kp": 0x10, "ki": 0x12, "kd": 0x14, "ilim": 0x16, "dmax": 0x21}
 
 class Flap:
     def __init__(self, reset=True):
-        out = subprocess.check_output([NM, os.path.join(HERE, "flapctl.elf")], text=True)
+        out = subprocess.check_output([NM, os.path.join(HERE, "..", "firmware", "flapctl.elf")], text=True)
         self.addr = next(int(l.split()[0], 16) & 0xFFFF for l in out.splitlines() if l.endswith(" R"))
         self.t = hid_transport()
         if not self.t.connect(product="atmel-ice"):

@@ -1,8 +1,8 @@
 /*
  * flapctl — ATtiny814 position controller for a VW 5Q0 253 691 exhaust flap
- * driven through an LMD18200T H-bridge. I2C client, see README.md for the map.
+ * driven through an LMD18200T H-bridge. I2C client, see README.md (repo root) for the map.
  *
- * Pins (hw/flapctl.kicad_sch): PB1 PWM (TCA0 WO1) -> LMD 5, PB2 DIR -> LMD 3,
+ * Pins (hardware/flapctl.kicad_sch): PB1 PWM (TCA0 WO1) -> LMD 5, PB2 DIR -> LMD 3,
  *        PB3 BRAKE -> LMD 4, PA1 SDA / PA2 SCL (TWI alternate pins),
  *        PA3 (AIN3) <- flap pos, PA5 (AIN5) <- LMD 8 current sense (2.7k to GND),
  *        PA0 UPDI. PB0, PA4, PA6, PA7 unused.
@@ -12,13 +12,19 @@
  * current reading is the motor current, not current x duty. 10 pairs = 1 ms
  * control tick.
  */
+
+/* ===== settings ===== */
+#define I2C_ADDR     0x28         /* 7-bit I2C address */
+#define MAX_PWM      50           /* % duty cap; more resets the board on motor start-up */
+#define START_POS    100          /* % closed to go to after power-up calibration: 100 = closed, 0 = open */
+/* ==================== */
+
 #include <avr/io.h>
 #include <avr/interrupt.h>
 #include <util/atomic.h>
 #include <string.h>
 #include <stdlib.h>
 
-#define I2C_ADDR     0x28
 #define PWM_TOP      999          /* 20 MHz / 1000 = 20 kHz */
 #define DUTY_MIN     20           /* LMD18200 needs >= 1 us input pulses */
 #define SAMPLES      10           /* ps/cs are kept as 10x the averaged ADC counts */
@@ -65,7 +71,7 @@ typedef struct {            /* I2C register file, little-endian */
 } regs_t;
 
 static uint8_t boots __attribute__((section(".noinit")));   /* survives resets, not power-on */
-volatile regs_t R = { .kp = 160, .ki = 16, .kd = 800, .ilim = 2500, .dmax = 500 };
+volatile regs_t R = { .target = START_POS * 10, .kp = 160, .ki = 16, .kd = 800, .ilim = 2500, .dmax = MAX_PWM * 10 };
 
 /* ---------------- I2C client ---------------- */
 static uint8_t shadow[sizeof(regs_t)], pend[sizeof(regs_t)];
@@ -146,7 +152,7 @@ ISR(TCB0_INT_vect)              /* 1 kHz control tick, independent of the PWM ti
 /* ---------------- motor ---------------- */
 static int8_t pol = 1;          /* which DIR level closes the flap, found by calibration */
 static int16_t dlim = 1000;     /* duty ceiling from the current limiter */
-static int16_t dmax = 500;      /* user duty ceiling, from R.dmax */
+static int16_t dmax = MAX_PWM * 10;   /* user duty ceiling, from R.dmax */
 static int16_t duty;            /* last applied duty, published as R.duty */
 
 static void coast(void)         /* BRAKE high + PWM low = all outputs off, spring is free */
